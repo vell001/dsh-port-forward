@@ -276,6 +276,7 @@ window.__ModuleLoader__.load({
       const [error, setError] = useState('')
       const [probing, setProbing] = useState(false)
       const [probed, setProbed] = useState(null)
+      const [probeOpen, setProbeOpen] = useState(true)
       const timer = useRef(0)
 
       const load = useCallback(async () => {
@@ -339,6 +340,7 @@ window.__ModuleLoader__.load({
             sshPort: target.sshPort,
           })
           setProbed(data.ports || [])
+          setProbeOpen(true)
         } catch (err) { setError((err && err.message) || String(err)) }
         finally { setProbing(false) }
       }, [api, form, machines])
@@ -379,25 +381,37 @@ window.__ModuleLoader__.load({
           submitLabel: form.id ? t('save') : t('add'),
         }) : null,
 
-        probed ? h('div', { style: { border: '1px solid ' + T.border, borderRadius: 8, padding: 8, marginBottom: 10 } },
-          h('div', { style: { fontSize: 11, color: T.muted, marginBottom: 6 } }, t('probe') + '：' + (probed.length ? probed.length : t('probe.empty'))),
-          probed.map((row) => h('div', {
-            key: row.port,
-            style: { display: 'flex', alignItems: 'center', gap: 6, padding: '3px 0' },
-          },
-          h('span', { style: { fontFamily: 'monospace' } }, String(row.port)),
-          h('span', { style: { color: T.muted, fontSize: 11, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
-            (row.addresses || []).join(', ') + (row.process ? ' · ' + row.process : '')),
+        probed ? h('div', { style: { border: '1px solid ' + T.border, borderRadius: 8, marginBottom: 10 } },
           h('button', {
-            type: 'button', style: btnS,
-            onClick: () => setForm((prev) => ({
-              ...(prev || emptyForm(machines)),
-              listenPort: String(row.port),
-              targetPort: String(row.port),
-              targetHost: '127.0.0.1',
-              listenHost: (prev && prev.listenHost) || REMOTE_ACCESS,
-            })),
-          }, t('probe.add'))))) : null,
+            type: 'button',
+            'aria-expanded': probeOpen,
+            style: {
+              display: 'flex', alignItems: 'center', gap: 6, width: '100%',
+              padding: '6px 8px', background: 'transparent', border: 0, borderRadius: 8,
+              color: T.muted, fontSize: 11, font: 'inherit', cursor: 'pointer', textAlign: 'left',
+            },
+            onClick: () => setProbeOpen((open) => !open),
+          },
+          h('span', { 'aria-hidden': 'true', style: { flex: 'none', width: 10, display: 'inline-block' } }, probeOpen ? '▾' : '▸'),
+          h('span', { style: { flex: '1 1 auto', minWidth: 0 } }, t('probe') + '：' + (probed.length ? probed.length : t('probe.empty')))),
+          probeOpen ? h('div', { style: { padding: '0 8px 8px' } },
+            probed.map((row) => h('div', {
+              key: row.port,
+              style: { display: 'flex', alignItems: 'center', gap: 6, padding: '3px 0' },
+            },
+            h('span', { style: { fontFamily: 'monospace' } }, String(row.port)),
+            h('span', { style: { color: T.muted, fontSize: 11, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+              (row.addresses || []).join(', ') + (row.process ? ' · ' + row.process : '')),
+            h('button', {
+              type: 'button', style: btnS,
+              onClick: () => setForm((prev) => ({
+                ...(prev || emptyForm(machines)),
+                listenPort: String(row.port),
+                targetPort: String(row.port),
+                targetHost: '127.0.0.1',
+                listenHost: (prev && prev.listenHost) || REMOTE_ACCESS,
+              })),
+            }, t('probe.add'))))) : null) : null,
 
         forwards.length === 0 && !form
           ? h('div', { style: { color: T.muted, fontSize: 12, padding: '18px 4px', lineHeight: 1.6 } }, t('empty'))
