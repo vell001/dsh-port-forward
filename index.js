@@ -13,11 +13,11 @@
 //
 // HTTP surface (Web + Desktop carriers):
 //   GET  /dsh-port-forward/forwards            → { forwards, machines, sshpass, defaults }
-//   POST /dsh-port-forward/forwards            → { action: define|update|start|stop|remove|probe, … }
+//   POST /dsh-port-forward/forwards            → { action: define|update|start|stop|remove|probe|freePort, … }
 
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, chmodSync } from 'node:fs'
-import { createConnection } from 'node:net'
+import { createConnection, createServer } from 'node:net'
 import { homedir } from 'node:os'
 import path from 'node:path'
 
@@ -177,6 +177,25 @@ function probeLocal(portNumber, hostName, timeoutMs = 1000) {
   })
 }
 
+/** Can this process actually bind `hostName:portNumber` right now? */
+function isPortBindable(portNumber, hostName) {
+  return new Promise((resolve) => {
+    let settled = false
+    const done = (ok) => {
+      if (settled) return
+      settled = true
+      try { server.removeAllListeners() } catch { /* ignore */ }
+      try { server.close() } catch { /* ignore */ }
+      resolve(ok)
+    }
+    const server = createServer()
+    server.unref()
+    server.once('error', () => done(false))
+    server.once('listening', () => done(true))
+    try { server.listen({ port: portNumber, host: hostName, exclusive: true }) } catch { done(false) }
+  })
+}
+
 function buildSshArgs(def, machine, { exec = false } = {}) {
   // `-N` (no remote command) is only for tunnels; the probe needs a command.
   const args = exec ? [] : ['-N']
@@ -286,6 +305,20 @@ class Manager {
   assertPortFree(portNumber, exceptId) {
     const clash = this.defs.find((row) => row.listenPort === portNumber && row.id !== exceptId)
     if (clash) throw new ApiError(409, `本机端口 ${portNumber} 已被另一条转发占用`)
+  }
+
+  /**
+   * First local port at or above `desired` that no other forward claims and
+   * that this process can actually bind. Scans upward one port at a time.
+   */
+  async suggestPort(desired, listenHostValue, exceptId) {
+    const hostName = listenHostValue === LOCALHOST ? LOCALHOST : REMOTE_ACCESS
+    const start = Math.min(65535, Math.max(1, Number(desired) || 1))
+    for (let candidate = start; candidate <= 65535; candidate += 1) {
+      if (this.defs.some((row) => row.listenPort === candidate && row.id !== exceptId)) continue
+      if (await isPortBindable(candidate, hostName)) return candidate
+    }
+    throw new ApiError(409, `从 ${start} 到 65535 没有找到可用的本机端口`)
   }
 
   define(input) {
@@ -473,13 +506,21 @@ async function core(manager, method, body) {
   if (method !== 'POST') return { status: 405, body: { ok: false, error: 'method not allowed' } }
   const action = String(body.action || '')
   try {
-    if (action === 'define') {
-      const def = manager.define(body)
-      if (def.autoStart) await manager.start(def.id)
-      return { status: 200, body: { ok: true, forwards: manager.list() } }
-    }
-    if (action === 'update') {
-      manager.update(String(body.id || ''), body)
+    if (action === 'define' || action === 'update') {
+      const input = { ...body }
+      const raw = String(input.listenPort === undefined || input.listenPort === null ? '' : input.listenPort).trim()
+      if (!raw) {
+        // No local port given: start from the remote port and walk upward.
+        const wanted = String(input.targetPort === undefined || input.targetPort === null ? '' : input.targetPort).trim()
+        const desired = wanted ? port(wanted, 'targetPort') : 1
+        input.listenPort = await manager.suggestPort(desired, input.listenHost, action === 'update' ? String(body.id || '') : '')
+      }
+      if (action === 'define') {
+        const def = manager.define(input)
+        if (def.autoStart) await manager.start(def.id)
+      } else {
+        manager.update(String(body.id || ''), input)
+      }
       return { status: 200, body: { ok: true, forwards: manager.list() } }
     }
     if (action === 'start') {
@@ -493,6 +534,11 @@ async function core(manager, method, body) {
     if (action === 'remove') {
       manager.remove(String(body.id || ''))
       return { status: 200, body: { ok: true, forwards: manager.list() } }
+    }
+    if (action === 'freePort') {
+      const desired = port(body.desired, 'desired')
+      const chosen = await manager.suggestPort(desired, body.listenHost, String(body.id || ''))
+      return { status: 200, body: { ok: true, port: chosen, desired, shifted: chosen !== desired } }
     }
     if (action === 'probe') {
       const ports = await manager.probe(body)

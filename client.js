@@ -55,6 +55,11 @@ window.__ModuleLoader__.load({
         'field.username': '用户名（可选）',
         'field.sshPort': 'SSH 端口（可选）',
         'field.listenPort': '本机端口',
+        'field.listenPortHint': '留空或点「自动」：从远程端口开始找第一个没被占用的本机端口',
+        'port.auto': '自动',
+        'port.autoOn': '自动选择中：本机端口跟随远程端口，被占用时自动 +1',
+        'port.shifted': '本机端口 {from} 已被占用，已自动改用 {to}',
+        'port.checking': '正在检查本机端口…',
         'field.targetHost': '远程地址',
         'field.targetPort': '远程端口',
         'field.label': '备注（可选）',
@@ -103,6 +108,11 @@ window.__ModuleLoader__.load({
         'field.username': 'Username (optional)',
         'field.sshPort': 'SSH port (optional)',
         'field.listenPort': 'Local port',
+        'field.listenPortHint': 'Leave empty or press “Auto”: picks the first free local port starting at the remote port',
+        'port.auto': 'Auto',
+        'port.autoOn': 'Auto: the local port follows the remote port and moves up while taken',
+        'port.shifted': 'Local port {from} is taken, using {to} instead',
+        'port.checking': 'Checking local ports…',
         'field.targetHost': 'Remote address',
         'field.targetPort': 'Remote port',
         'field.label': 'Note (optional)',
@@ -192,6 +202,8 @@ window.__ModuleLoader__.load({
       targetHost: '127.0.0.1',
       targetPort: '',
       autoStart: false,
+      autoPort: true, // default: the local port is chosen automatically
+      portNote: '',
     })
 
     function Field(props) {
@@ -222,11 +234,41 @@ window.__ModuleLoader__.load({
     }
 
     function ForwardForm(props) {
-      const { form, setForm, machines, t, busy, onSubmit, onCancel, submitLabel } = props
+      const { form, setForm, machines, t, busy, onSubmit, onCancel, submitLabel, api } = props
+      const [checking, setChecking] = useState(false)
       const set = (key) => (event) => {
         const value = event && event.target ? event.target.value : event
         setForm((prev) => ({ ...prev, [key]: value }))
       }
+      const autoPort = !!form.autoPort
+
+      // While auto mode is on, keep the local port pointed at the first free
+      // port at or above the remote port. The host half does the real bind
+      // test; the client only asks for the verdict.
+      useEffect(() => {
+        if (!autoPort || !api) return undefined
+        const remote = String(form.targetPort || '').trim()
+        const desired = /^[0-9]{1,5}$/.test(remote) ? Number(remote) : 0
+        if (!desired) { setForm((prev) => (prev.listenPort === '' ? prev : { ...prev, listenPort: '' })); return undefined }
+        let cancelled = false
+        setChecking(true)
+        const timer = window.setTimeout(() => {
+          api('POST', { action: 'freePort', desired, listenHost: form.listenHost, id: form.id || '' })
+            .then((data) => {
+              if (cancelled) return
+              const chosen = String(data.port)
+              setForm((prev) => ({
+                ...prev,
+                listenPort: chosen,
+                portNote: data.shifted ? t('port.shifted', { from: String(data.desired), to: chosen }) : '',
+              }))
+            })
+            .catch(() => { if (!cancelled) setForm((prev) => ({ ...prev, portNote: '' })) })
+            .finally(() => { if (!cancelled) setChecking(false) })
+        }, 250)
+        return () => { cancelled = true; window.clearTimeout(timer) }
+      }, [autoPort, api, form.targetPort, form.listenHost, form.id, setForm, t])
+
       return h('div', {
         style: { border: '1px solid ' + T.border, borderRadius: 8, padding: 10, background: T.bg, marginBottom: 10 },
       },
@@ -237,10 +279,35 @@ window.__ModuleLoader__.load({
             machines.map((m) => h('option', { key: m.id, value: m.id }, m.name + ' (' + m.host + ')')))),
         h(Field, { label: t('field.target'), hint: form.machineId ? '' : t('field.targetHint') },
           h('input', { style: inputS, value: form.target, placeholder: 'my-server', onChange: set('target'), disabled: !!form.machineId })),
-        h(Field, { label: t('field.listenPort') },
-          h('input', { style: inputS, value: form.listenPort, placeholder: '8080', inputMode: 'numeric', onChange: set('listenPort') })),
+        h(Field, { label: t('field.listenPort'), hint: autoPort ? t('port.autoOn') : t('field.listenPortHint') },
+          h('div', { style: { display: 'flex', gap: 6 } },
+            h('input', {
+              style: { ...inputS, flex: '1 1 auto', minWidth: 0 },
+              value: form.listenPort,
+              placeholder: autoPort ? (form.targetPort || '8080') : '8080',
+              inputMode: 'numeric',
+              readOnly: autoPort,
+              title: autoPort ? t('port.autoOn') : '',
+              onChange: (event) => {
+                const value = event && event.target ? event.target.value : event
+                setForm((prev) => ({ ...prev, listenPort: value, autoPort: false, portNote: '' }))
+              },
+            }),
+            h('button', {
+              type: 'button',
+              title: t('field.listenPortHint'),
+              'aria-pressed': autoPort,
+              style: {
+                ...btnS,
+                background: autoPort ? T.accent : btnS.background,
+                borderColor: autoPort ? T.accent : T.border,
+                color: autoPort ? T.onAccent : T.text,
+              },
+              onClick: () => setForm((prev) => ({ ...prev, autoPort: !prev.autoPort, portNote: '' })),
+            }, checking ? t('port.checking') : t('port.auto'))),
+          form.portNote ? h('div', { style: { fontSize: 10, color: T.warn, marginTop: 2 } }, form.portNote) : null),
         h(Field, { label: t('field.targetPort') },
-          h('input', { style: inputS, value: form.targetPort, placeholder: form.listenPort || '8080', inputMode: 'numeric', onChange: set('targetPort') })),
+          h('input', { style: inputS, value: form.targetPort, placeholder: '8080', inputMode: 'numeric', onChange: set('targetPort') })),
         h(Field, { label: t('field.targetHost'), hint: t('field.targetHint') },
           h('input', { style: inputS, value: form.targetHost, onChange: set('targetHost') })),
         h(Field, { label: t('field.label') },
@@ -318,7 +385,7 @@ window.__ModuleLoader__.load({
           listenPort: form.listenPort,
           listenHost: form.listenHost,
           targetHost: form.targetHost,
-          targetPort: form.targetPort || form.listenPort,
+          targetPort: form.targetPort,
           autoStart: form.autoStart,
         }
         void run('form', () => (form.id
@@ -375,7 +442,7 @@ window.__ModuleLoader__.load({
         needPass ? h('div', { style: { color: T.warn, fontSize: 11, marginBottom: 8 } }, t('warn.password')) : null,
 
         form ? h(ForwardForm, {
-          form, setForm, machines, t, busy,
+          form, setForm, machines, t, busy, api,
           onSubmit: submit,
           onCancel: () => setForm(null),
           submitLabel: form.id ? t('save') : t('add'),
@@ -410,6 +477,8 @@ window.__ModuleLoader__.load({
                 targetPort: String(row.port),
                 targetHost: '127.0.0.1',
                 listenHost: (prev && prev.listenHost) || REMOTE_ACCESS,
+                autoPort: true,
+                portNote: '',
               })),
             }, t('probe.add'))))) : null) : null,
 
@@ -453,6 +522,7 @@ window.__ModuleLoader__.load({
                   target: row.target || '', username: row.username || '', sshPort: row.sshPort ? String(row.sshPort) : '',
                   listenPort: String(row.listenPort), listenHost: row.listenHost,
                   targetHost: row.targetHost, targetPort: String(row.targetPort), autoStart: !!row.autoStart,
+                  autoPort: false, portNote: '',
                 }),
               }, t('edit')),
               h('button', {
