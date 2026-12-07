@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Port Forwarding",
+    "description": "Manage ssh -L port forwards from the right sidebar: bring remote ports to this machine, choosing network-reachable (default) or localhost-only local ports.",
+    "detail": "docs/DETAIL.md"
+  }
+}
