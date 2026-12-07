@@ -345,6 +345,7 @@ window.__ModuleLoader__.load({
       const [probed, setProbed] = useState(null)
       const [probeOpen, setProbeOpen] = useState(true)
       const timer = useRef(0)
+      const formAnchor = useRef(null)
 
       const load = useCallback(async () => {
         try {
@@ -441,12 +442,13 @@ window.__ModuleLoader__.load({
         }, error) : null,
         needPass ? h('div', { style: { color: T.warn, fontSize: 11, marginBottom: 8 } }, t('warn.password')) : null,
 
-        form ? h(ForwardForm, {
-          form, setForm, machines, t, busy, api,
-          onSubmit: submit,
-          onCancel: () => setForm(null),
-          submitLabel: form.id ? t('save') : t('add'),
-        }) : null,
+        h('div', { ref: formAnchor, style: { scrollMarginTop: 8 } },
+          form ? h(ForwardForm, {
+            form, setForm, machines, t, busy, api,
+            onSubmit: submit,
+            onCancel: () => setForm(null),
+            submitLabel: form.id ? t('save') : t('add'),
+          }) : null),
 
         probed ? h('div', { style: { border: '1px solid ' + T.border, borderRadius: 8, marginBottom: 10 } },
           h('button', {
@@ -471,15 +473,21 @@ window.__ModuleLoader__.load({
               (row.addresses || []).join(', ') + (row.process ? ' · ' + row.process : '')),
             h('button', {
               type: 'button', style: btnS,
-              onClick: () => setForm((prev) => ({
-                ...(prev || emptyForm(machines)),
-                listenPort: String(row.port),
-                targetPort: String(row.port),
-                targetHost: '127.0.0.1',
-                listenHost: (prev && prev.listenHost) || REMOTE_ACCESS,
-                autoPort: true,
-                portNote: '',
-              })),
+              onClick: () => {
+                setForm((prev) => ({
+                  ...(prev || emptyForm(machines)),
+                  listenPort: String(row.port),
+                  targetPort: String(row.port),
+                  targetHost: '127.0.0.1',
+                  listenHost: (prev && prev.listenHost) || REMOTE_ACCESS,
+                  autoPort: true,
+                  portNote: '',
+                }))
+                // A long port list would otherwise hide the form the user just
+                // filled in, making the click look like it did nothing.
+                setProbeOpen(false)
+                try { formAnchor.current && formAnchor.current.scrollIntoView({ block: 'nearest' }) } catch { /* older browsers */ }
+              },
             }, t('probe.add'))))) : null) : null,
 
         forwards.length === 0 && !form
